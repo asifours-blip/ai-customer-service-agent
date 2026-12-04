@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+from decimal import Decimal
+
 import pytest
 
+from app.models.base import utcnow
+from app.models.order import Order
 from app.tools import ToolKind, build_registry
 
 pytestmark = [pytest.mark.tools, pytest.mark.integration]
@@ -126,8 +131,17 @@ def test_query_ticket_not_found(db, registry) -> None:
 
 
 def test_create_ticket_happy_and_idempotent_replay(db, registry) -> None:
+    # D-023 后 REPAIR 须过资格闸门：种子 A10002 仍 SHIPPED，改用专用已签收订单
+    with db() as s:
+        s.add(
+            Order(
+                id="A90004", user_id="U001", product_id="P002", status="DELIVERED",
+                amount=Decimal("1299.00"), delivered_at=utcnow() - timedelta(days=2),
+            )
+        )
+        s.commit()
     args = {
-        "order_id": "A10002",
+        "order_id": "A90004",
         "category": "REPAIR",
         "title": "手表表带断裂",
         "description": "佩戴一周开裂",

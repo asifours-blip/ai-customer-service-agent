@@ -6,9 +6,14 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+from decimal import Decimal
+
 import pytest
 from sqlalchemy import func, select
 
+from app.models.base import utcnow
+from app.models.order import Order
 from app.models.ticket import Ticket
 from app.services import tickets as ticket_service
 from app.services.errors import AppError
@@ -105,19 +110,28 @@ def test_service_same_key_different_request_conflicts(db, field: str, value: str
         assert replay_created is False
 
 
-def test_rest_same_key_different_request_returns_409(client) -> None:
+def test_rest_same_key_different_request_returns_409(client, db) -> None:
+    # D-023 后 REPAIR 须过资格闸门：种子 A10002 仍 SHIPPED，改用专用已签收订单
+    with db() as s:
+        s.add(
+            Order(
+                id="A90002", user_id="U001", product_id="P002", status="DELIVERED",
+                amount=Decimal("1299.00"), delivered_at=utcnow() - timedelta(days=2),
+            )
+        )
+        s.commit()
     h = auth_headers(client, "demo_customer")
     key = "pa-fp-api-0001"
     first = client.post(
         "/api/tickets",
-        json={"order_id": "A10002", "category": "REPAIR", "title": "手表表带断裂", "idempotency_key": key},
+        json={"order_id": "A90002", "category": "REPAIR", "title": "手表表带断裂", "idempotency_key": key},
         headers=h,
     )
     assert first.status_code == 201, first.text
 
     conflict = client.post(
         "/api/tickets",
-        json={"order_id": "A10002", "category": "EXCHANGE", "title": "想换个颜色", "idempotency_key": key},
+        json={"order_id": "A90002", "category": "EXCHANGE", "title": "想换个颜色", "idempotency_key": key},
         headers=h,
     )
     assert conflict.status_code == 409, conflict.text

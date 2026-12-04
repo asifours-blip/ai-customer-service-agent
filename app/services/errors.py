@@ -73,6 +73,25 @@ class InvalidStateError(AppError):
     http_status = 409
 
 
+class IneligibleError(AppError):
+    """售后资格判定不通过（D-023）：REST 与 Agent 共用 service 层闸门时抛出。
+
+    reason_code / details 来自 EligibilityResult，随 HTTP 错误体返回，
+    供前端按确定性原因展示（如超出退货窗口），不交给 LLM 改写。
+    """
+
+    code = "NOT_ELIGIBLE"
+    http_status = 422
+
+    def __init__(self, reason_code: str, details: dict[str, Any]) -> None:
+        super().__init__(f"不符合售后申请条件（{reason_code}）")
+        self.reason_code = reason_code
+        self.details = details
+
+    def extra(self) -> dict[str, Any]:
+        return {"reason_code": self.reason_code, "details": self.details}
+
+
 class ToolExecutionError(AppError):
     code = "TOOL_EXECUTION_FAILED"
     http_status = 500

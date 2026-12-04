@@ -4,7 +4,7 @@
 - READ_ONLY_TOOL：瞬时错误（TIMEOUT / TOOL_EXECUTION_FAILED）自动重试 ≤ MAX_TOOL_RETRIES
 - SIDE_EFFECT_TOOL：禁止自动重试（防重复工单）；超时语义特殊处理——
   写入可能已成功，提示用户查证而非盲目重试
-- 确定性错误（NOT_FOUND/PERMISSION_DENIED/VALIDATION_FAILED/DUPLICATE）一律不重试
+- 确定性错误（NOT_FOUND/PERMISSION_DENIED/VALIDATION_FAILED/DUPLICATE/NOT_ELIGIBLE）一律不重试
 
 Session 隔离：future.cancel() 停不掉已在运行的线程，超时后工作线程仍可能继续读写。
 因此每次执行都在工作线程里打开独立 Session，由它自己 commit/rollback/close；
