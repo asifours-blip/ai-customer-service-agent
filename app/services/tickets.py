@@ -33,10 +33,12 @@ from app.models.ticket import (
     TicketReply,
 )
 from app.services import ticket_state
+from app.services.eligibility import REQUEST_TYPES, evaluate_after_sales
 from app.services.errors import (
     AlreadyAssignedError,
     DuplicateError,
     IdempotencyConflictError,
+    IneligibleError,
     InvalidStateError,
     NotFoundError,
     PermissionDeniedError,
@@ -145,9 +147,13 @@ def create_ticket(
     - 同一 order + category + OPEN 状态的重复申请 → DUPLICATE（防用户重复提交）
     - 本人 idempotency_key 命中且请求指纹一致 → 直接返回首次工单（SIDE_EFFECT 重试安全）；
       指纹不同 → IDEMPOTENCY_CONFLICT；其他用户的同名 key 互不影响
+    - 售后类目（REFUND/EXCHANGE/REPAIR）必须绑定订单且通过资格判定 → 否则
+      VALIDATION_FAILED / NOT_ELIGIBLE（D-023：闸门在本层，REST 与 Agent 共用；
+      OTHER 不设闸）。判定顺序：归属 → 幂等重放 → 重复检测 → 资格——重放必须
+      先于资格（窗口过后重放旧请求应返回原工单而非报错），重复先于资格
+      （已有同类进行中工单时「无需重复」比「超出窗口」更准确）
     """
-    if order_id is not None:
-        get_order(db, order_id, user_id)  # 不存在/非本人 → 404/403
+    order = get_order(db, order_id, user_id) if order_id is not None else None  # 不存在/非本人 → 404/403
 
     fingerprint = ticket_request_fingerprint(
         category=category, title=title, description=description, priority=priority, order_id=order_id
@@ -172,6 +178,13 @@ def create_ticket(
                 if existing is not None:
                     return _replay(existing, fingerprint)
             raise DuplicateError(f"该订单已存在同类进行中的工单: {dup.id}")
+
+    if category.upper() in REQUEST_TYPES:
+        if order is None:
+            raise ValidationFailedError("售后工单必须绑定订单")
+        eligibility = evaluate_after_sales(order, category, utcnow())
+        if not eligibility.eligible:
+            raise IneligibleError(eligibility.reason_code, eligibility.details)
 
     ticket = Ticket(
         id=next_ticket_id(db),

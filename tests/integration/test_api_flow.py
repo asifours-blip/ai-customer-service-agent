@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+from decimal import Decimal
+
 import pytest
 
+from app.models.base import utcnow
+from app.models.order import Order
 from tests.conftest import auth_headers, login
 
 pytestmark = pytest.mark.integration
@@ -74,10 +79,19 @@ def test_logistics_requires_ownership(client) -> None:
 # --- 工单 ---
 
 
-def test_ticket_create_and_idempotency(client) -> None:
+def test_ticket_create_and_idempotency(client, db) -> None:
+    # D-023 后 REPAIR 须过资格闸门：种子 A10002 仍 SHIPPED，改用专用已签收订单
+    with db() as s:
+        s.add(
+            Order(
+                id="A90001", user_id="U001", product_id="P002", status="DELIVERED",
+                amount=Decimal("1299.00"), delivered_at=utcnow() - timedelta(days=2),
+            )
+        )
+        s.commit()
     h = auth_headers(client, "demo_customer")
     payload = {
-        "order_id": "A10002",
+        "order_id": "A90001",
         "category": "REPAIR",
         "title": "手表表带断裂",
         "description": "佩戴一周表带开裂。",
