@@ -21,6 +21,8 @@ services:
       DATABASE_URL: postgresql+psycopg://app:app@db:5432/agent_cs
       NO_PAID_API: "true"
       EMBEDDING_BACKEND: "fake"
+      # 前后端分离：后端只提供 API，页面由 client 服务托管
+      SERVE_CLIENT: "false"
     ports:
       - "8000:8000"
     depends_on:
@@ -32,6 +34,20 @@ services:
       timeout: 5s
       retries: 12
       start_period: 30s
+
+  # 客户端：独立静态服务，/api 反代到 backend（浏览器访问 http://localhost:8080）
+  client:
+    build: ./client
+    ports:
+      - "8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost/"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
 
 volumes:
   pgdata:

@@ -49,7 +49,7 @@ FastAPI · LangGraph · SQLAlchemy / Alembic · PostgreSQL + pgvector · 原生 
 
 ```bash
 docker compose up --build
-# 浏览器打开 http://localhost:8000
+# 浏览器打开 http://localhost:8080（客户端服务；API 在 http://localhost:8000）
 # 客户账号 demo_customer / demo123，客服账号 support_agent / demo123
 ```
 

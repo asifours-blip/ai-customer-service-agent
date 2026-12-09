@@ -72,6 +72,18 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 720
 
+    # --- 前后端分离（阶段 1）：客户端托管与跨域 ---
+    # serve_client=true 时后端顺带托管客户端目录（本地单进程开发）；分离部署时置 false，客户端由独立服务托管
+    serve_client: bool = True
+    client_dir: str = "client"  # 相对仓库根（进程 cwd）；目录不存在时跳过托管并告警
+    # 逗号分隔的跨域允许源，如 "http://localhost:8080,https://cs.example.com"；
+    # 空 = 不放开跨域（默认；同源或反向代理部署不需要 CORS）
+    cors_allow_origins: str = ""
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_allow_origins.split(",") if origin.strip()]
+
 
 def base_url_problem(base_url: str) -> str | None:
     """base_url 必须是带主机名的 http(s) 地址；明文 http 只允许本机（替身 / 本地网关），否则 key 会明文上网。"""

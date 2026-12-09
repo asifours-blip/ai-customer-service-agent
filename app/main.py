@@ -9,11 +9,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
 from app.api import api_router
+from app.config import Settings
 from app.services.errors import AppError, to_error_dict
 
 # 前端用原生 ES modules：浏览器要求 JS MIME 类型严格正确。
@@ -42,7 +44,9 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-def create_app() -> FastAPI:
+def create_app(settings: Settings | None = None) -> FastAPI:
+    # settings 缺省时按环境构建（live 配置校验仍在 lifespan 的 get_settings 里做，导入期不改变行为）
+    settings = settings if settings is not None else Settings()
     app = FastAPI(
         lifespan=lifespan,
         title="Agent + RAG 智能客服与工单自动化平台",
@@ -50,15 +54,36 @@ def create_app() -> FastAPI:
         description="受控 Agent · 权限隔离 · 幂等工具 · LLM 评测 · CI",
     )
 
+    # 前后端分离：跨域只在显式配置允许源时放开；鉴权走 Bearer 头、不使用 cookie，故不开启 credentials
+    if settings.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors_origins,
+            allow_credentials=False,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
 
-    @app.get("/")
-    def index() -> FileResponse:
-        return FileResponse(Path(__file__).parent / "static" / "index.html")
+    # 客户端托管是本地单进程开发的便利：分离部署时 SERVE_CLIENT=false，页面由独立客户端服务提供
+    if settings.serve_client:
+        client_dir = Path(settings.client_dir)
+        index_file = client_dir / "index.html"
+        if index_file.is_file():
 
-    app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
+            @app.get("/")
+            def index() -> FileResponse:
+                return FileResponse(index_file)
+
+            app.mount("/static", StaticFiles(directory=client_dir), name="static")
+        else:
+            logger.warning(
+                "SERVE_CLIENT=true 但客户端目录不存在（%s），跳过页面托管；分离部署请置 SERVE_CLIENT=false",
+                client_dir,
+            )
 
     @app.exception_handler(AppError)
     def app_error_handler(_request: Request, exc: AppError) -> JSONResponse:

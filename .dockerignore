@@ -9,4 +9,5 @@
 eval/reports/generated/
 docs/assets/
 tests/
+client/
 .cov*

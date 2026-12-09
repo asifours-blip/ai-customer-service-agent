@@ -35,7 +35,8 @@ app/
 ├── kb/             知识库版本：上传校验 / 后台导入与校验 / 发布·回滚（比较交换）/ 重启恢复 / 引用追溯（D-021）
 ├── models/         User/Product/Order/Logistics/Ticket/TicketReply/KbVersion/KbDocument/KbChunk/KbAuditLog/
 │                   Conversation(AgentSessionState 持久化字段)/Message/AgentTrace
-└── static/         零构建前端（原生 ES modules + hash 路由）：登录页、客户端、客服工作台
+client/             零构建前端（原生 ES modules + hash 路由）：登录页、客户端、客服工作台；
+                    独立静态服务部署（nginx），只通过 /api 与后端通信（前后端分离阶段 1）
 eval/               数据集(9 类 110 条) / runner / metrics / judge / calibration / cost / report
 knowledge_base/     12 篇中文 Markdown（front-matter 含 document_id/policy_version）
 policy/             rules.yaml —— 退款 7 天/换货 15 天/保修 12 个月×30 天，机器可读规则源

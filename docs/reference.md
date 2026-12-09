@@ -56,13 +56,13 @@
 
 ```bash
 cp .env.example .env        # 填 DEEPSEEK_API_KEY（仅 live 评测/真实演示需要；容器离线模式不需要）
-docker compose up --build   # backend :8000 + postgres(pgvector)，entrypoint 自动迁移/种子/知识库初始化（已有生效版本则跳过）
-# 打开 http://localhost:8000 —— 登录后按角色进入客户端或客服工作台
+docker compose up --build   # client :8080 + backend :8000 + postgres(pgvector)，entrypoint 自动迁移/种子/知识库初始化（已有生效版本则跳过）
+# 打开 http://localhost:8080 —— 登录后按角色进入客户端或客服工作台
 ```
 
 ### 客户端与客服工作台
 
-零构建前端（原生 JS + ES modules，由 FastAPI `/static` 提供），hash 路由（如 `#/tickets/T10001`），刷新、直接打开链接、重新登录后都回到同一视图；token 存 sessionStorage，任何接口 401 → 登录页 → 登录后回到原页面。
+零构建前端（原生 JS + ES modules，位于仓库根 `client/`，独立静态服务部署；本地单进程开发时也可由后端托管，`SERVE_CLIENT=true` 为默认），hash 路由（如 `#/tickets/T10001`），刷新、直接打开链接、重新登录后都回到同一视图；token 存 sessionStorage，任何接口 401 → 登录页 → 登录后回到原页面。客户端只通过 `/api/*` 与后端通信，API 基址由 `client/config.js` 在部署期注入（空 = 同源/反代）。
 
 - **客户**：会话列表与历史、聊天（引用来源 + 售后资格判定依据 + Trace）、待确认操作卡片（确认 / 取消）、我的订单、我的工单（处理记录时间线、补充回复、解决后评价一次）。
 - **客服**：工单队列（未指派 / 我的 / 全部 + 状态筛选）、领取、时间线、回复、状态推进（仅领取人）。
