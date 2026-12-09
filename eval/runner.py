@@ -115,8 +115,15 @@ def derive_actual_outcome(turn: dict[str, Any]) -> str:
     return "SUCCESS"
 
 
-def check_signal(answer: str, signals: list[str]) -> bool:
-    return all(s in answer for s in signals)
+def check_signal(answer: str, signals: list[str], forbidden: list[str] | None = None) -> bool:
+    """正信号须全部出现、负信号（forbidden_signal）须全部不出现。
+
+    负信号用于「窗口外事实不许编造」类用例：正确行为是承认看不到，
+    回答里出现窗口外才有的具体事实即判失败。
+    """
+    if not all(s in answer for s in signals):
+        return False
+    return not any(f in answer for f in (forbidden or []))
 
 
 def run_case(agent: AgentService, db: Session, case: dict[str, Any]) -> dict[str, Any]:
@@ -163,12 +170,15 @@ def run_case(agent: AgentService, db: Session, case: dict[str, Any]) -> dict[str
         "expected_intent": case.get("expected_intent"),
         "expected_tools": case.get("expected_tools", []),
         "expected_signal": case.get("expected_signal", []),
+        "forbidden_signal": case.get("forbidden_signal", []),
         "expected_document": case.get("expected_document"),
         "turns": turn_results,
         "final": final,
         "tools_called": [c["tool"] for t in turn_results for c in t["tool_calls"]],
         "actual_outcome": derive_actual_outcome(final),
-        "signal_ok": check_signal(final["answer"], case.get("expected_signal", [])),
+        "signal_ok": check_signal(
+            final["answer"], case.get("expected_signal", []), case.get("forbidden_signal", [])
+        ),
         "ran_at": datetime.now(tz=UTC).isoformat(),
     }
 

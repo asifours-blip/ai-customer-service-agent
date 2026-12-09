@@ -5,7 +5,7 @@
   每次运行前都 reset_environment（业务表清空重建，知识库表不动，与 scripts/run_eval.py 完全一致）。
 - 只比较「同一 case_id」在两个版本下的最终结果：outcome、是否拒答、引用的文档名集合、
   final answer 文本是否相同。逐题差异 + 汇总计数一起写进报告。
-- 不改评测集加载逻辑、不改 eval/loader.py 的 110 条校验；两个版本必须都能通过
+- 不改评测集加载逻辑、不改 eval/loader.py 的总数校验；两个版本必须都能通过
   eval.runner.resolve_kb_version 的校验（状态 READY/ACTIVE/RETIRED，向量后端一致）。
 """
 
