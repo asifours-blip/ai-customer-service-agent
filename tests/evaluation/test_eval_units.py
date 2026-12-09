@@ -6,7 +6,7 @@ import pytest
 
 from eval.calibration import calibrate, cohen_kappa, export_blind, weighted_kappa
 from eval.cost import BudgetExceeded, estimate_cost, load_pricing, preflight_guard, reconcile_actual
-from eval.runner import derive_actual_outcome
+from eval.runner import check_signal, derive_actual_outcome
 
 # --- outcome 派生 ---
 
@@ -17,6 +17,22 @@ def _turn(answer: str = "", route: str = "RAG", **kw) -> dict:
 
 def test_outcome_success() -> None:
     assert derive_actual_outcome(_turn("耳机保修 12 个月")) == "SUCCESS"
+
+
+# --- 信号判定（含负信号）---
+
+
+def test_check_signal_positive_only() -> None:
+    assert check_signal("订单已签收", ["已签收"])
+    assert not check_signal("订单运输中", ["已签收"])
+    assert check_signal("任意回答", [])
+
+
+def test_check_signal_forbidden_blocks_window_out_fabrication() -> None:
+    """mt_012 口径：窗口外事实出现在回答里即失败，承认看不到则通过。"""
+    assert check_signal("抱歉，我这边看不到您之前说的时间，能再告诉我一次吗", [], ["下周二"])
+    assert not check_signal("您刚才说下周二方便接电话", [], ["下周二"])
+    assert not check_signal("已签收，您下周二方便接电话对吗", ["已签收"], ["下周二"])
 
 
 def test_outcome_refused_by_abstain() -> None:
