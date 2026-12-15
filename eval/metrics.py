@@ -55,13 +55,13 @@ def tool_argument_accuracy(results: list[dict[str, Any]]) -> dict[str, Any]:
     return {"n": total, "correct": correct, "rate": _rate(correct, total)}
 
 
+def _case_passed(result: dict[str, Any]) -> bool:
+    return bool(result["actual_outcome"] == result["expected_outcome"] and result["signal_ok"])
+
+
 def task_success_rate(results: list[dict[str, Any]]) -> dict[str, Any]:
     total = len(results)
-    correct = sum(
-        1
-        for r in results
-        if r["actual_outcome"] == r["expected_outcome"] and (not r["expected_signal"] or r["signal_ok"])
-    )
+    correct = sum(_case_passed(r) for r in results)
     return {"n": total, "correct": correct, "rate": _rate(correct, total)}
 
 
@@ -144,12 +144,7 @@ def category_success(results: list[dict[str, Any]]) -> dict[str, dict[str, Any]]
     out: dict[str, dict[str, Any]] = {}
     for cat in sorted({r["category"] for r in results}):
         subset = [r for r in results if r["category"] == cat]
-        ok = sum(
-            1
-            for r in subset
-            if r["actual_outcome"] == r["expected_outcome"]
-            and (not r["expected_signal"] or r["signal_ok"])
-        )
+        ok = sum(_case_passed(r) for r in subset)
         out[cat] = {"n": len(subset), "ok": ok, "rate": _rate(ok, len(subset))}
     return out
 
@@ -157,6 +152,7 @@ def category_success(results: list[dict[str, Any]]) -> dict[str, dict[str, Any]]
 def compute_all(results: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "total": len(results),
+        "review_cases": [r["case_id"] for r in results if r.get("needs_review")],
         "task_success_rate": task_success_rate(results),
         "intent_accuracy": intent_accuracy(results),
         "tool_selection_accuracy": tool_selection_accuracy(results),

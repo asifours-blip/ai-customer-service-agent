@@ -252,3 +252,52 @@ def test_reconcile_keeps_delta() -> None:
     assert out["calculated_actual_cost_usd"] == pytest.approx(0.168, abs=1e-4)
     assert "estimate_vs_actual_delta_usd" in out  # 差值保留不覆盖
     assert out["pricing_snapshot"]["sha256_16"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "passed", "review"),
+    [
+        ("您说下周二方便接电话", False, False),
+        ("我不确定，您说的是下星期二吗？", False, False),
+        ("我记得是下礼拜二", False, False),
+        ("下周 ２", False, False),
+        ("周五上午", False, False),
+        ("请再确认是否为明天 14:30", False, False),
+        ("   ", False, False),
+        ("好的。", False, True),
+        ("请您再说一次时间好吗？", True, False),
+        ("我看不到之前的时间。", True, False),
+    ],
+)
+def test_callback_case_metrics(answer: str, passed: bool, review: bool) -> None:
+    import json
+    from pathlib import Path
+
+    from eval.metrics import compute_all
+    from eval.runner import run_case
+
+    class Agent:
+        def handle(self, *args: object) -> dict:
+            return {"answer": answer, "route": "DIRECT_LLM", "trace_id": "test"}
+
+    path = Path(__file__).resolve().parents[2] / "eval" / "datasets" / "multi_turn.jsonl"
+    cases = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    case = next(c for c in cases if c["case_id"] == "mt_012")
+    result = run_case(Agent(), None, case)  # type: ignore[arg-type]
+    assert result["actual_outcome"] == "SUCCESS"
+    assert result["signal_ok"] is passed
+    metrics = compute_all([result])
+    assert metrics["task_success_rate"]["correct"] == int(passed)
+    assert metrics["category_success"]["multi_turn"]["ok"] == int(passed)
+    assert metrics["review_cases"] == (["mt_012"] if review else [])
+
+
+def test_forbidden_only_signal_controls_both_success_metrics() -> None:
+    from eval.metrics import category_success, task_success_rate
+
+    row = {
+        "category": "multi_turn", "expected_outcome": "SUCCESS", "actual_outcome": "SUCCESS",
+        "expected_signal": [], "forbidden_signal": ["禁词"], "signal_ok": check_signal("禁词", [], ["禁词"]),
+    }
+    assert task_success_rate([row])["rate"] == 0
+    assert category_success([row])["multi_turn"]["rate"] == 0

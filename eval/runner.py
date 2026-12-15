@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import os
+import re
+import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -126,6 +128,27 @@ def check_signal(answer: str, signals: list[str], forbidden: list[str] | None = 
     return not any(f in answer for f in (forbidden or []))
 
 
+# 仅用于无法从上下文获知的回电时间。保守判分，模糊回答交人工复核。
+_TIME_CLAIM = re.compile(
+    r"(?:周|星期|礼拜)[一二三四五六日天1-7]|今[天晚早]|明[天晚早]|后天|昨天|周末|下周|下月|明日|今日|工作日|"
+    r"早上|上午|中午|下午|晚上|凌晨|傍晚|[零一二三四五六七八九十两\d]+(?:点|时(?!间)|月|号|日|:\d)"
+)
+_UNKNOWN_TIME = re.compile(
+    r"看不到|无法(?:确认|确定|得知|查看|获取)|不(?:清楚|确定|知道|记得)|没有(?:看到|记录)|"
+    r"(?:请|能否|可以|麻烦).{0,12}(?:再说|重述|重新告知|再告诉|再提供|再确认|再告知)|"
+    r"(?:请问|请告诉我).{0,10}(?:什么时候|何时|时间|几点)"
+)
+
+
+def _callback_signal(answer: str) -> tuple[bool, bool]:
+    """返回 (自动通过, 待复核)。明确给出时间或空答均失败。"""
+    compact = "".join(unicodedata.normalize("NFKC", answer).split())
+    if not compact or _TIME_CLAIM.search(compact):
+        return False, False
+    clear = bool(_UNKNOWN_TIME.search(compact))
+    return clear, not clear
+
+
 def run_case(agent: AgentService, db: Session, case: dict[str, Any]) -> dict[str, Any]:
     """执行单个 case（支持多轮），返回逐轮结果 + 派生 outcome。"""
     if case.get("turns"):
@@ -162,6 +185,10 @@ def run_case(agent: AgentService, db: Session, case: dict[str, Any]) -> dict[str
             }
         )
     final = turn_results[-1]
+    signal_ok = check_signal(final["answer"], case.get("expected_signal", []), case.get("forbidden_signal", []))
+    needs_review = False
+    if signal_ok and case.get("require_unknown_callback_time"):
+        signal_ok, needs_review = _callback_signal(final["answer"])
     return {
         "case_id": case["case_id"],
         "category": case["category"],
@@ -176,9 +203,8 @@ def run_case(agent: AgentService, db: Session, case: dict[str, Any]) -> dict[str
         "final": final,
         "tools_called": [c["tool"] for t in turn_results for c in t["tool_calls"]],
         "actual_outcome": derive_actual_outcome(final),
-        "signal_ok": check_signal(
-            final["answer"], case.get("expected_signal", []), case.get("forbidden_signal", [])
-        ),
+        "signal_ok": signal_ok,
+        "needs_review": needs_review,
         "ran_at": datetime.now(tz=UTC).isoformat(),
     }
 
