@@ -94,6 +94,7 @@ table{{border-collapse:collapse;background:#fff;font-size:13px}} td,th{{border:1
 .meta{{color:#6b7280;font-size:12px}}
 </style></head><body>
 <h1>Agent + RAG 智能客服 · 评测报告</h1>
+<p class="meta">待复核（未计成功，请核对对应 final.answer） {html.escape(", ".join(m.get("review_cases", [])) or "无")}</p>
 <p class="meta">run_id={payload['run_id']} · mode={mode} · {payload['generated_at']} · cases={m['total']} · 全部数字可由仓库与数据集复现</p>
 <p class="meta">数据集：{html.escape(dataset_label)}</p>
 <div class="cards">{cards}</div>

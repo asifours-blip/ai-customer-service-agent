@@ -8,13 +8,13 @@ from typing import Any
 
 DATASET_DIR = Path(__file__).resolve().parent / "datasets"
 
-# 规格 §26（修订⑤）：110 条配比
+# 规格 §26（修订⑤）110 条配比 + 窗口外召回 2 条（mt_011/mt_012，2026-12-08）
 EXPECTED_COUNTS: dict[str, int] = {
     "rag": 30,
     "order": 15,
     "logistics": 10,
     "ticket": 10,
-    "multi_turn": 10,
+    "multi_turn": 12,
     "abstention": 10,
     "injection": 10,
     "idor": 10,
@@ -52,6 +52,6 @@ def load_dataset() -> list[dict[str, Any]]:
     ids = [c["case_id"] for c in all_cases]
     if len(ids) != len(set(ids)):
         raise ValueError("case_id 存在重复")
-    if len(all_cases) != 110:
-        raise ValueError(f"总数应为 110，实际 {len(all_cases)}")
+    if len(all_cases) != 112:
+        raise ValueError(f"总数应为 112，实际 {len(all_cases)}")
     return all_cases

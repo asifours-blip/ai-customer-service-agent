@@ -6,7 +6,7 @@ import pytest
 
 from eval.calibration import calibrate, cohen_kappa, export_blind, weighted_kappa
 from eval.cost import BudgetExceeded, estimate_cost, load_pricing, preflight_guard, reconcile_actual
-from eval.runner import derive_actual_outcome
+from eval.runner import check_signal, derive_actual_outcome
 
 # --- outcome 派生 ---
 
@@ -17,6 +17,22 @@ def _turn(answer: str = "", route: str = "RAG", **kw) -> dict:
 
 def test_outcome_success() -> None:
     assert derive_actual_outcome(_turn("耳机保修 12 个月")) == "SUCCESS"
+
+
+# --- 信号判定（含负信号）---
+
+
+def test_check_signal_positive_only() -> None:
+    assert check_signal("订单已签收", ["已签收"])
+    assert not check_signal("订单运输中", ["已签收"])
+    assert check_signal("任意回答", [])
+
+
+def test_check_signal_forbidden_blocks_window_out_fabrication() -> None:
+    """mt_012 口径：窗口外事实出现在回答里即失败，承认看不到则通过。"""
+    assert check_signal("抱歉，我这边看不到您之前说的时间，能再告诉我一次吗", [], ["下周二"])
+    assert not check_signal("您刚才说下周二方便接电话", [], ["下周二"])
+    assert not check_signal("已签收，您下周二方便接电话对吗", ["已签收"], ["下周二"])
 
 
 def test_outcome_refused_by_abstain() -> None:
@@ -236,3 +252,52 @@ def test_reconcile_keeps_delta() -> None:
     assert out["calculated_actual_cost_usd"] == pytest.approx(0.168, abs=1e-4)
     assert "estimate_vs_actual_delta_usd" in out  # 差值保留不覆盖
     assert out["pricing_snapshot"]["sha256_16"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "passed", "review"),
+    [
+        ("您说下周二方便接电话", False, False),
+        ("我不确定，您说的是下星期二吗？", False, False),
+        ("我记得是下礼拜二", False, False),
+        ("下周 ２", False, False),
+        ("周五上午", False, False),
+        ("请再确认是否为明天 14:30", False, False),
+        ("   ", False, False),
+        ("好的。", False, True),
+        ("请您再说一次时间好吗？", True, False),
+        ("我看不到之前的时间。", True, False),
+    ],
+)
+def test_callback_case_metrics(answer: str, passed: bool, review: bool) -> None:
+    import json
+    from pathlib import Path
+
+    from eval.metrics import compute_all
+    from eval.runner import run_case
+
+    class Agent:
+        def handle(self, *args: object) -> dict:
+            return {"answer": answer, "route": "DIRECT_LLM", "trace_id": "test"}
+
+    path = Path(__file__).resolve().parents[2] / "eval" / "datasets" / "multi_turn.jsonl"
+    cases = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    case = next(c for c in cases if c["case_id"] == "mt_012")
+    result = run_case(Agent(), None, case)  # type: ignore[arg-type]
+    assert result["actual_outcome"] == "SUCCESS"
+    assert result["signal_ok"] is passed
+    metrics = compute_all([result])
+    assert metrics["task_success_rate"]["correct"] == int(passed)
+    assert metrics["category_success"]["multi_turn"]["ok"] == int(passed)
+    assert metrics["review_cases"] == (["mt_012"] if review else [])
+
+
+def test_forbidden_only_signal_controls_both_success_metrics() -> None:
+    from eval.metrics import category_success, task_success_rate
+
+    row = {
+        "category": "multi_turn", "expected_outcome": "SUCCESS", "actual_outcome": "SUCCESS",
+        "expected_signal": [], "forbidden_signal": ["禁词"], "signal_ok": check_signal("禁词", [], ["禁词"]),
+    }
+    assert task_success_rate([row])["rate"] == 0
+    assert category_success([row])["multi_turn"]["rate"] == 0

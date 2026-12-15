@@ -1,4 +1,4 @@
-"""评测集完整性：110 条 / 配比 / 枚举 / 唯一性 / 引用合法。纯单测。"""
+"""评测集完整性：112 条 / 配比 / 枚举 / 唯一性 / 引用合法。纯单测。"""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ GHOST_IDS = {"A99999", "A12345", "T99999"}  # 故意不存在（NOT_FOUND 用例
 
 def test_total_and_counts() -> None:
     cases = load_dataset()
-    assert len(cases) == 110
+    assert len(cases) == 112
     by: dict[str, int] = {}
     for c in cases:
         by[c["category"]] = by.get(c["category"], 0) + 1
@@ -70,5 +70,6 @@ def test_abstention_all_refused_expectation() -> None:
 
 
 def test_multi_turn_have_turns() -> None:
+    # 上限 9：窗口外召回用例（mt_011/mt_012）须用 >5 轮把首轮事实推出 10 条消息窗口
     for c in load_category("multi_turn"):
-        assert 2 <= len(c["turns"]) <= 4
+        assert 2 <= len(c["turns"]) <= 9

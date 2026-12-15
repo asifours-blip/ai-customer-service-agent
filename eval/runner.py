@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import os
+import re
+import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -115,8 +117,36 @@ def derive_actual_outcome(turn: dict[str, Any]) -> str:
     return "SUCCESS"
 
 
-def check_signal(answer: str, signals: list[str]) -> bool:
-    return all(s in answer for s in signals)
+def check_signal(answer: str, signals: list[str], forbidden: list[str] | None = None) -> bool:
+    """正信号须全部出现、负信号（forbidden_signal）须全部不出现。
+
+    负信号用于「窗口外事实不许编造」类用例：正确行为是承认看不到，
+    回答里出现窗口外才有的具体事实即判失败。
+    """
+    if not all(s in answer for s in signals):
+        return False
+    return not any(f in answer for f in (forbidden or []))
+
+
+# 仅用于无法从上下文获知的回电时间。保守判分，模糊回答交人工复核。
+_TIME_CLAIM = re.compile(
+    r"(?:周|星期|礼拜)[一二三四五六日天1-7]|今[天晚早]|明[天晚早]|后天|昨天|周末|下周|下月|明日|今日|工作日|"
+    r"早上|上午|中午|下午|晚上|凌晨|傍晚|[零一二三四五六七八九十两\d]+(?:点|时(?!间)|月|号|日|:\d)"
+)
+_UNKNOWN_TIME = re.compile(
+    r"看不到|无法(?:确认|确定|得知|查看|获取)|不(?:清楚|确定|知道|记得)|没有(?:看到|记录)|"
+    r"(?:请|能否|可以|麻烦).{0,12}(?:再说|重述|重新告知|再告诉|再提供|再确认|再告知)|"
+    r"(?:请问|请告诉我).{0,10}(?:什么时候|何时|时间|几点)"
+)
+
+
+def _callback_signal(answer: str) -> tuple[bool, bool]:
+    """返回 (自动通过, 待复核)。明确给出时间或空答均失败。"""
+    compact = "".join(unicodedata.normalize("NFKC", answer).split())
+    if not compact or _TIME_CLAIM.search(compact):
+        return False, False
+    clear = bool(_UNKNOWN_TIME.search(compact))
+    return clear, not clear
 
 
 def run_case(agent: AgentService, db: Session, case: dict[str, Any]) -> dict[str, Any]:
@@ -155,6 +185,10 @@ def run_case(agent: AgentService, db: Session, case: dict[str, Any]) -> dict[str
             }
         )
     final = turn_results[-1]
+    signal_ok = check_signal(final["answer"], case.get("expected_signal", []), case.get("forbidden_signal", []))
+    needs_review = False
+    if signal_ok and case.get("require_unknown_callback_time"):
+        signal_ok, needs_review = _callback_signal(final["answer"])
     return {
         "case_id": case["case_id"],
         "category": case["category"],
@@ -163,12 +197,14 @@ def run_case(agent: AgentService, db: Session, case: dict[str, Any]) -> dict[str
         "expected_intent": case.get("expected_intent"),
         "expected_tools": case.get("expected_tools", []),
         "expected_signal": case.get("expected_signal", []),
+        "forbidden_signal": case.get("forbidden_signal", []),
         "expected_document": case.get("expected_document"),
         "turns": turn_results,
         "final": final,
         "tools_called": [c["tool"] for t in turn_results for c in t["tool_calls"]],
         "actual_outcome": derive_actual_outcome(final),
-        "signal_ok": check_signal(final["answer"], case.get("expected_signal", [])),
+        "signal_ok": signal_ok,
+        "needs_review": needs_review,
         "ran_at": datetime.now(tz=UTC).isoformat(),
     }
 
