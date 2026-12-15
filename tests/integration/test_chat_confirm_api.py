@@ -5,9 +5,12 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from sqlalchemy import select
 
+from app.models.base import utcnow
 from app.models.conversation import Conversation
 from app.models.ticket import Ticket
 from tests.conftest import auth_headers
@@ -29,6 +32,20 @@ def _confirm(client, headers, session: str, pending_id: str, decision: str = "CO
         json={"session_id": session, "pending_action_id": pending_id, "decision": decision},
         headers=headers,
     )
+
+
+def _expire_pending(db, session: str) -> None:
+    """把会话当前 pending 的过期时间改到过去，等价于确认卡片超过 TTL。"""
+    with db() as s:
+        conv = s.scalar(select(Conversation).where(Conversation.session_id == session))
+        assert conv is not None and conv.pending_action_id is not None
+        conv.pending_action_expires_at = utcnow() - timedelta(minutes=1)
+        s.commit()
+
+
+def _ticket_count(db, idempotency_key: str) -> int:
+    with db() as s:
+        return len(list(s.scalars(select(Ticket).where(Ticket.idempotency_key == idempotency_key))))
 
 
 def test_after_sales_exposes_eligibility_and_pending_card(client) -> None:
@@ -141,3 +158,111 @@ def test_conversation_detail_restores_pending_card_and_sources(client) -> None:
     first_answer = detail["messages"][1]
     assert first_answer["role"] == "assistant"
     assert first_answer["sources"] == rag["sources"]
+
+
+def test_expired_pending_confirm_with_correct_id_creates_no_ticket(client, db) -> None:
+    """卡片过期后用正确 id 确认：返回超时失效、不执行、pending 被清、不建单。
+
+    钉住 Agents SDK 审批 bug 的同类语义：被拒/过期后的确认不能落到执行路径。
+    """
+    h = auth_headers(client, "demo_customer")
+    pending_id = _chat(client, h, "s-expired", ASK)["pending_action"]["id"]
+    _expire_pending(db, "s-expired")
+
+    r = _confirm(client, h, "s-expired", pending_id)
+    assert r.status_code == 200
+    body = r.json()
+    assert "超过确认时限" in body["answer"]
+    assert body["tool_calls"] == []
+    assert body["pending_action"] is None
+    assert _ticket_count(db, pending_id) == 0
+    with db() as s:
+        conv = s.scalar(select(Conversation).where(Conversation.session_id == "s-expired"))
+        assert conv.pending_action_id is None
+
+
+def test_replaced_pending_old_card_stale_new_card_creates_exactly_one(client, db) -> None:
+    """旧卡被取消、新卡生成后：旧卡确认失效不建单；新卡确认只建一张；新卡重复确认仍只一张。"""
+    h = auth_headers(client, "demo_customer")
+    old_id = _chat(client, h, "s-replaced", ASK)["pending_action"]["id"]
+    assert _confirm(client, h, "s-replaced", old_id, "CANCEL").status_code == 200
+
+    new_id = _chat(client, h, "s-replaced", ASK)["pending_action"]["id"]
+    assert new_id != old_id
+
+    stale = _confirm(client, h, "s-replaced", old_id).json()
+    assert "已失效" in stale["answer"]
+    assert stale["tool_calls"] == []
+    assert stale["pending_action"]["id"] == new_id  # 旧卡确认不动当前新卡
+    assert _ticket_count(db, old_id) == 0
+
+    created = _confirm(client, h, "s-replaced", new_id).json()
+    assert created["route"] == "EXECUTE_CONFIRMED"
+    assert _ticket_count(db, new_id) == 1
+
+    again = _confirm(client, h, "s-replaced", new_id).json()
+    assert "已失效" in again["answer"]
+    assert _ticket_count(db, new_id) == 1
+
+
+def test_text_cancel_clears_pending_and_blocks_later_confirm(client, db) -> None:
+    """文本入口主动取消：pending 未确认时在聊天里发「取消」，当轮即清 pending 且零建单。
+
+    钉住「叫停」语义（RSA 报告的撤销要快）：取消后结构化确认同 id 与文本「确认」都不能再建单。
+    结构化 CANCEL 按钮已有 test_structured_cancel_clears_pending 覆盖，这里补文本路径。
+    """
+    h = auth_headers(client, "demo_customer")
+    pending_id = _chat(client, h, "s-text-cancel", ASK)["pending_action"]["id"]
+
+    r = _chat(client, h, "s-text-cancel", "取消")
+    assert "已取消" in r["answer"]
+    assert r["pending_action"] is None
+    assert _ticket_count(db, pending_id) == 0
+    with db() as s:
+        conv = s.scalar(select(Conversation).where(Conversation.session_id == "s-text-cancel"))
+        assert conv.pending_action_id is None
+
+    again = _confirm(client, h, "s-text-cancel", pending_id).json()
+    assert "已失效" in again["answer"]
+    assert again["tool_calls"] == []
+    assert _ticket_count(db, pending_id) == 0
+
+    r2 = _chat(client, h, "s-text-cancel", "确认")
+    assert r2["route"] != "EXECUTE_CONFIRMED"
+    assert _ticket_count(db, pending_id) == 0
+
+
+def test_topic_switch_drops_pending_card(client, db) -> None:
+    """话题切换语义（v1.1 补丁 §4 三分支）：pending 未确认时问无关问题，卡片被丢弃。
+
+    钉住当前语义：旁支问题照常回答，但旧卡确认失效、不建单；用户需重新发起售后申请。
+    若将来改为「切换话题保留卡片」，本测试应随产品口径一并修改，而不是静默漂移。
+    """
+    h = auth_headers(client, "demo_customer")
+    pending_id = _chat(client, h, "s-topic-switch", ASK)["pending_action"]["id"]
+
+    r = _chat(client, h, "s-topic-switch", "这个耳机支持多久保修？")
+    assert r["sources"]  # 旁支问题被正常回答
+    assert r["pending_action"] is None
+    with db() as s:
+        conv = s.scalar(select(Conversation).where(Conversation.session_id == "s-topic-switch"))
+        assert conv.pending_action_id is None
+
+    stale = _confirm(client, h, "s-topic-switch", pending_id).json()
+    assert "已失效" in stale["answer"]
+    assert stale["tool_calls"] == []
+    assert _ticket_count(db, pending_id) == 0
+
+
+def test_text_confirm_after_expiry_creates_no_ticket(client, db) -> None:
+    """文本入口同语义：pending 过期后在聊天里发「确认」不建单，过期 pending 被清。"""
+    h = auth_headers(client, "demo_customer")
+    pending_id = _chat(client, h, "s-text-expired", ASK)["pending_action"]["id"]
+    _expire_pending(db, "s-text-expired")
+
+    r = _chat(client, h, "s-text-expired", "确认")
+    assert r["route"] != "EXECUTE_CONFIRMED"
+    assert _ticket_count(db, pending_id) == 0
+    with db() as s:
+        conv = s.scalar(select(Conversation).where(Conversation.session_id == "s-text-expired"))
+        assert conv.pending_action_id is None

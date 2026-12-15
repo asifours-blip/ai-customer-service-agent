@@ -97,3 +97,10 @@ router.py 词表优先级：TICKET → PRODUCT → POLICY → AFTER_SALES → LO
 - **配置状态**：`GET /api/system/config`（仅 KB_ADMIN，项目里唯一的管理员角色）与启动日志共用 `config_status()`：模型名、base_url 主机、key 是否已设置、NO_PAID_API、实际生效/配置的 embedding 后端、BGE 是否就绪（只读检查，不加载模型、不联网）。
 - **BGE 接线**：删除默认 `HF_ENDPOINT=hf-mirror.com`（第三方镜像的供应链风险），仅当 `HF_ENDPOINT` 显式配置（含 .env）时在导入 huggingface_hub 前写入进程环境；`BGE_MODEL_PATH` 指定本地目录时只从该目录加载（`local_files_only`），目录不存在或不完整明确报错、不下载；`HF_HUB_OFFLINE` 时缓存缺失同样明确报错。检索前比对查询向量维度与版本导入时记录的维度（`checks.embedding_dim`，旧版本以列宽 512 为准），不一致抛 `KB_REBUILD_REQUIRED` 拒绝检索。
 Trace：`agent_traces` 新增 `llm_calls`（JSON，每次调用的 outcome、耗时、attempts/retries、usage、状态码、请求 id）与 `answer_mode`（迁移 b7d2f4e9c813，旧记录为 NULL，不回填）。
+
+## D-023 售后资格闸门下沉 service 层（2026-12-04）
+核查现状：资格判定（`evaluate_after_sales`）此前只长在 Agent 路径上（graph 的 REVALIDATE），`app/services/tickets.py::create_ticket` 只做归属校验、幂等与重复检测。后果是同一张超期订单，Agent 路径拒绝建单，REST `POST /api/tickets` 直调却能建出来；无 `order_id` 的 REFUND 工单也能建。归属校验在，所以是政策一致性问题、不是越权问题；但与 graph 文件头的分层自述（资格 → EligibilityService）不一致。前端 customer.js 不用 REST 建单，暴露面是直调 API 的已登录客户。
+决策：
+- **闸门下沉**：`create_ticket` 在归属 → 幂等重放 → 重复检测之后、建单之前，对售后类目（REFUND/EXCHANGE/REPAIR）强制绑定订单并调用 `evaluate_after_sales` 用当前时间判定；不通过抛 `IneligibleError`（`NOT_ELIGIBLE`，422，`reason_code`/`details` 随错误体返回）。OTHER 不设闸（发票类咨询无订单亦可）。REST 与 Agent 工具共用同一闸门；Agent 路径有 REVALIDATE 前置拦截，行为不变，闸门只作纵深防御。
+- **顺序理由**：幂等重放先于资格（窗口过后重放旧请求应返回原工单而非报错）；重复检测先于资格（已有同类进行中工单时「无需重复」比「超出窗口」更准确）。`NOT_ELIGIBLE` 属确定性错误，工具执行器不重试。
+- **测试口径**：原以 SHIPPED 的 A10002 + REPAIR 作幂等夹具的两例改用专用已签收订单；新增 `tests/integration/test_ticket_eligibility_gate.py` 覆盖超窗口、未签收、无订单、OTHER 放行、重复优先、窗口后重放与 service 层直调。

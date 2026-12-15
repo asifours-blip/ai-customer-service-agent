@@ -5,9 +5,14 @@ seed：T10001（U001，OPEN，未指派）；T10002（U002，PROCESSING，SUPPOR
 
 from __future__ import annotations
 
+from datetime import timedelta
+from decimal import Decimal
+
 import pytest
 from sqlalchemy import text
 
+from app.models.base import utcnow
+from app.models.order import Order
 from tests.conftest import auth_headers
 
 pytestmark = pytest.mark.integration
@@ -181,10 +186,19 @@ def test_feedback_validation_and_ownership(client, h) -> None:
 # --- 处理记录 ---
 
 
-def test_timeline_records_full_lifecycle_in_order(client, h) -> None:
+def test_timeline_records_full_lifecycle_in_order(client, db, h) -> None:
+    # D-023 后 REPAIR 须过资格闸门：种子 A10002 仍 SHIPPED，改用专用已签收订单
+    with db() as s:
+        s.add(
+            Order(
+                id="A90003", user_id="U001", product_id="P002", status="DELIVERED",
+                amount=Decimal("1299.00"), delivered_at=utcnow() - timedelta(days=2),
+            )
+        )
+        s.commit()
     created = client.post(
         "/api/tickets",
-        json={"order_id": "A10002", "category": "REPAIR", "title": "表带断裂", "description": "佩戴一周开裂"},
+        json={"order_id": "A90003", "category": "REPAIR", "title": "表带断裂", "description": "佩戴一周开裂"},
         headers=h["u1"],
     )
     tid = created.json()["id"]
